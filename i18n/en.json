@@ -1,0 +1,37 @@
+{
+  "panel.title": "Connectivity",
+  "panel.loadError": "Could not load this panel. Check your Omarchy installation.",
+  "bluetooth.error": "Bluetooth could not change power state. Check the adapter or hardware radio switch, then retry.",
+  "hotspot.toggleError": "Hotspot operation failed. Open hotspot settings for details, or run setup-hotspot.sh if not installed.",
+  "panel.hint": "Click a row for settings · use switches for power",
+  "wifi.label": "Wi-Fi",
+  "wifi.off": "Wi-Fi is off",
+  "wifi.noAdapter": "No Wi-Fi adapter",
+  "wifi.disconnected": "Not connected",
+  "wifi.ethernet": "Ethernet · %1",
+  "wifi.connected": "%1 · %2% signal",
+  "bluetooth.label": "Bluetooth",
+  "bluetooth.off": "Bluetooth is off",
+  "bluetooth.noAdapter": "No Bluetooth adapter",
+  "bluetooth.noDevices": "On · no devices connected",
+  "bluetooth.connected": "%1 connected",
+  "bluetooth.connectedMany": {
+    "one": "%1 device connected",
+    "other": "%1 devices connected"
+  },
+  "hotspot.label": "Hotspot",
+  "hotspot.off": "Off · share this connection",
+  "hotspot.busy": "Working…",
+  "hotspot.error": "Could not reach the hotspot helper",
+  "hotspot.noClients": "Broadcasting %1 · no clients",
+  "hotspot.clients": {
+    "one": "Broadcasting %1 · %2 client",
+    "other": "Broadcasting %1 · %2 clients"
+  },
+  "status.on": "on",
+  "status.off": "off",
+  "status.ethernet": "ethernet",
+  "status.online": "online",
+  "status.offline": "offline",
+  "tooltip.summary": "Wi-Fi: %1 · Bluetooth: %2 · Hotspot: %3"
+}
