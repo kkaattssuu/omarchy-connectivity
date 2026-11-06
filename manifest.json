@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "osean.connectivity",
+  "name": "Connectivity",
+  "version": "1.0.0",
+  "author": "osean",
+  "description": "One bar icon and popup for Wi-Fi, Bluetooth, and the mobile hotspot",
+  "kinds": [
+    "bar-widget"
+  ],
+  "entryPoints": {
+    "barWidget": "Panel.qml"
+  },
+  "barWidget": {
+    "displayName": "Connectivity",
+    "description": "Combined Wi-Fi, Bluetooth, and hotspot status with a single popup",
+    "category": "Network",
+    "allowMultiple": false,
+    "defaultSection": "right"
+  }
+}
