@@ -3,6 +3,7 @@ import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import qs.Commons
+import qs.Commons as Commons
 import qs.Ui
 import "../../Status.js" as Status
 
@@ -15,6 +16,7 @@ import "../../Status.js" as Status
 // from the same 0/1 matrix format as omarchy.wifiqr.
 Panel {
   id: root
+  signal backRequested()
   moduleName: "io.github.shivamnarkar47.omarchy-hotspot"
   ipcTarget: "io.github.shivamnarkar47.omarchy-hotspot"
 
@@ -424,7 +426,7 @@ Panel {
         }
       }
       onActivateRequested: root.activate()
-      onCloseRequested: root.close()
+       onCloseRequested: root.backRequested()
       onTabRequested: function(direction) { root.switchPanel(direction) }
     }
 
@@ -434,6 +436,15 @@ Panel {
       anchors.right: parent.right
       anchors.top: parent.top
       spacing: Style.space(12)
+
+      Button {
+        text: Commons.I18n.rightToLeft ? "→" : "←"
+        tooltipText: "Back to connections"
+        foreground: root.foreground
+        fontFamily: root.fontFamily
+        bordered: true
+        onClicked: root.backRequested()
+      }
 
       // ---------- Hero: icon · name + state · toggle ----------
       Item {

@@ -2,8 +2,8 @@
   "schemaVersion": 1,
   "id": "osean.connectivity",
   "name": "Connectivity",
-  "version": "1.0.0",
-  "author": "osean",
+  "version": "1.1.0",
+  "author": "Osean Sterling (@kkaattssuu)",
   "description": "One bar icon and popup for Wi-Fi, Bluetooth, and the mobile hotspot",
   "kinds": [
     "bar-widget"
@@ -17,5 +17,7 @@
     "category": "Network",
     "allowMultiple": false,
     "defaultSection": "right"
-  }
+  },
+  "license": "MIT",
+  "homepage": "https://github.com/kkaattssuu/omarchy-connectivity"
 }
