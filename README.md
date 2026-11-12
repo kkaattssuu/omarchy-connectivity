@@ -1,6 +1,6 @@
 # Connectivity
 
-One Omarchy bar widget for Wi-Fi, Bluetooth and hotspot controls. The Wi-Fi and Bluetooth detail panels and Bluetooth power command require a compatible Omarchy installation. The hotspot panel and helper are bundled; the separate Omarchy Hotspot plugin is not required.
+One Omarchy bar widget for Wi-Fi, Bluetooth and hotspot controls. Wi-Fi and Bluetooth detail panels are bundled and require compatible Omarchy commands. The hotspot panel and helper are bundled; the separate Omarchy Hotspot plugin is not required.
 
 ## Installation
 
@@ -8,7 +8,7 @@ One Omarchy bar widget for Wi-Fi, Bluetooth and hotspot controls. The Wi-Fi and 
 omarchy plugin add https://github.com/kkaattssuu/omarchy-connectivity --enable
 ```
 
-Hotspot support additionally requires a one-time system setup, run in a terminal from the installed plugin directory:
+Remove with `omarchy plugin remove osean.connectivity`. The optional system hotspot setup must be removed separately; see the setup details below. Hotspot support additionally requires a one-time system setup, run in a terminal from the installed plugin directory:
 
 ```sh
 cd ~/.config/omarchy/plugins/osean.connectivity
@@ -18,10 +18,6 @@ cd ~/.config/omarchy/plugins/osean.connectivity
 This requests sudo and installs `hostapd`, `dnsmasq`, `iw`, `iptables`, and `qrencode` if needed. It installs a root-owned helper, a NetworkManager exemption for the `ap0` interface, and a polkit rule allowing the installing user to run that helper without a password. The helper changes network interfaces, firewall rules and IP forwarding. Review `hotspot/src/omarchy-hotspot-helper` and `hotspot/config/` before running setup. Existing hotspot system files are not overwritten; remove or manage conflicting installations separately.
 
 Your wireless driver must support concurrent managed and AP interfaces; check `iw list` under valid interface combinations. Hotspot operation is hardware-dependent. NetworkManager, polkit and systemd are required. Setup is separate because a user-installed plugin cannot safely install system services or change privileged configuration on its own.
-
-## Removal
-
-Disable and remove the widget with `omarchy plugin remove osean.connectivity`. The optional hotspot setup installs system files separately; removing the widget does not remove those files or packages. To remove the setup, stop the hotspot first, then remove `/usr/local/bin/omarchy-hotspot-helper`, `/etc/polkit-1/rules.d/50-omarchy-hotspot.rules`, and `/etc/NetworkManager/conf.d/99-unmanaged-ap0.conf` if they belong to this installation, and reload NetworkManager.
 
 ## Stability and verification
 
@@ -39,4 +35,8 @@ The plugin relies on Omarchy's internal panel APIs. Test against your target Oma
 
 ## Credits
 
-Hotspot code is included from [Omarchy Hotspot](https://github.com/shivamnarkar47/omarchy-hotspot) by [Shivam Narkar (@shivamnarkar47)](https://github.com/shivamnarkar47), under the MIT license; see `hotspot/LICENSE`.
+Hotspot code is included from [Omarchy Hotspot](https://github.com/shivamnarkar47/omarchy-hotspot) by Shivam Narkar, under the MIT license; see `hotspot/LICENSE`.
+
+Bundled network and Bluetooth panels derive from Omarchy, copyright David Heinemeier Hansson, MIT; see [LICENSE.omarchy](LICENSE.omarchy).
+
+Hotspot configuration rendering validates bounded SSID and password snapshots, including direct edits to persistent state. Existing hotspot setups must update the root-owned helper to receive this fix. The setup script stops if an older helper differs; review and replace the installed helper through a privileged terminal.

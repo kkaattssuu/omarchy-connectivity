@@ -242,8 +242,29 @@ ensure_vif() {
   return 1
 }
 
+# hostapd values must be a single printable ASCII line, including when
+# loaded from user-writable persistent state rather than setter commands.
+validate_config_value() {
+  local value="$1" min="$2" max="$3" label="$4" total printable
+  total="$(printf '%s' "$value" | wc -c)"
+  printable="$(printf '%s' "$value" | LC_ALL=C tr -cd '[:print:]' | wc -c)"
+  if [ "$total" -ne "$printable" ] || [ "$total" -lt "$min" ] || [ "$total" -gt "$max" ]; then
+    echo "Invalid $label in hotspot state: expected $min-$max printable ASCII bytes" >&2
+    return 1
+  fi
+}
+
 write_hostapd_conf() {
-  local channel freq mode ht seg0 seg1 chwidth
+  local channel freq mode ht seg0 seg1 chwidth ssid pass
+  # Read bounded snapshots and preserve trailing newlines with a sentinel.
+  # Validate the exact values used below, even if state files were edited
+  # directly or change after this read. Never re-read them during rendering.
+  ssid="$(head -c 34 "$SSID_FILE"; printf '.')"
+  ssid="${ssid%.}"
+  pass="$(head -c 65 "$PASS_FILE"; printf '.')"
+  pass="${pass%.}"
+  validate_config_value "$ssid" 1 32 SSID || return 1
+  validate_config_value "$pass" 8 63 Password || return 1
   channel="$(station_channel)"
   if [ -z "$channel" ]; then
     channel=1
@@ -301,11 +322,11 @@ write_hostapd_conf() {
   cat >"$AP_CONF" <<EOF
 interface=$VIF
 driver=nl80211
-ssid=$(ap_ssid)
+ssid=$ssid
 hw_mode=$mode
 channel=$channel
 wpa=2
-wpa_passphrase=$(cat "$PASS_FILE")
+wpa_passphrase=$pass
 wpa_key_mgmt=WPA-PSK
 rsn_pairwise=CCMP
 ht_capab=$ht

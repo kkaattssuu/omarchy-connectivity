@@ -245,10 +245,11 @@ Panel {
 
   function openDetails(index) {
     if (index < 0 || index >= rowCount) return
+    focusIndex = index
     actionError = ""
     var sources = [
-      "file:///usr/share/omarchy/shell/plugins/panels/network/Panel.qml",
-      "file:///usr/share/omarchy/shell/plugins/panels/bluetooth/Panel.qml",
+      Qt.resolvedUrl("details/network/Panel.qml"),
+      Qt.resolvedUrl("details/bluetooth/Panel.qml"),
       Qt.resolvedUrl("hotspot/plugin/Panel.qml")
     ]
     if (details.item) details.item.close()
@@ -276,6 +277,16 @@ Panel {
         root.actionError = strings.t("panel.loadError")
         root.open()
       }
+    }
+  }
+
+  Connections {
+    target: details.item
+    ignoreUnknownSignals: true
+    function onBackRequested() {
+      if (details.item) details.item.close()
+      root.cursorActive = true
+      root.open()
     }
   }
 
