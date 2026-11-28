@@ -23,11 +23,9 @@ sources=("$dir/hotspot/src/omarchy-hotspot-helper" "$staging/rules" "$dir/hotspo
 targets=(/usr/local/bin/omarchy-hotspot-helper /etc/polkit-1/rules.d/50-omarchy-hotspot.rules /etc/NetworkManager/conf.d/99-unmanaged-ap0.conf)
 for i in "${!targets[@]}"; do
   target="${targets[i]}"
-  if sudo test -e "$target"; then
-    if ! sudo cmp -s "${sources[i]}" "$target"; then
-      echo "Conflicting file: $target. No files were changed; resolve the existing installation first." >&2
-      exit 1
-    fi
+  if sudo test -L "$target" || { sudo test -e "$target" && ! sudo cmp -s "${sources[i]}" "$target"; }; then
+    echo "Conflicting file: $target. No files were changed; resolve the existing installation first." >&2
+    exit 1
   fi
 done
 sudo pacman -S --needed hostapd dnsmasq iw iptables qrencode

@@ -20,7 +20,7 @@ Panel {
   moduleName: "io.github.shivamnarkar47.omarchy-hotspot"
   ipcTarget: "io.github.shivamnarkar47.omarchy-hotspot"
 
-  readonly property string helper: "/usr/local/bin/omarchy-hotspot-helper"
+  readonly property string helper: String(setting("hotspotHelper", "/usr/local/bin/omarchy-hotspot-helper"))
   readonly property string qrScript: decodeURIComponent(String(Qt.resolvedUrl("qr.sh")).replace(/^file:\/\//, ""))
   property string hotspotSsid: "OmarchyHotspot"
   readonly property string ssidFile: "/var/lib/omarchy-hotspot/ssid"
@@ -28,7 +28,7 @@ Panel {
 
   // "off" | "on" | "busy" | "error"
   property string hotspotState: "off"
-  property string hotspotPassword: ""
+  readonly property string hotspotPassword: opened && isOn ? passwordView.text().trim() : ""
   property string hotspotUplink: ""
   property string hotspotChannel: ""
   property string hotspotClients: ""
@@ -47,23 +47,25 @@ Panel {
   property bool passwordBusy: false
   property string passwordError: ""
   property string pendingPassword: ""
+  readonly property bool editingBusy: ssidBusy || passwordBusy
 
   property var qrRows: []
-  property int qrSize: 0
+  readonly property int qrSize: qrRows.length
   property bool qrLoading: false
+  property string qrError: ""
 
   readonly property string iconText: "󰀃"
 
-  readonly property color foreground: bar ? bar.foreground : Color.foreground
-  readonly property color urgent: bar ? bar.urgent : Color.urgent
+  readonly property color foreground: bar ? bar.foreground : Commons.Color.foreground
+  readonly property color urgent: bar ? bar.urgent : Commons.Color.urgent
   readonly property string fontFamily: bar ? bar.fontFamily : Style.font.family
-  readonly property color hoverFill: bar ? Style.hoverFillFor(bar.foreground, Color.accent) : "transparent"
-  readonly property color selectedFill: bar ? Style.selectedFillFor(bar.foreground, Color.accent) : "transparent"
+  readonly property color hoverFill: bar ? Style.hoverFillFor(bar.foreground, Commons.Color.accent) : "transparent"
+  readonly property color selectedFill: bar ? Style.selectedFillFor(bar.foreground, Commons.Color.accent) : "transparent"
 
   readonly property bool isOn: hotspotState === "on"
   readonly property bool isBusy: hotspotState === "busy"
   readonly property bool isError: hotspotState === "error"
-  readonly property bool showingQr: qrSize > 0 && !qrLoading && !isError
+  readonly property bool showingQr: isOn && qrSize > 0 && !qrLoading
 
   // Copy feedback: icon flips to a checkmark briefly.
   property bool copyFlash: false
@@ -82,14 +84,12 @@ Panel {
   }
 
   function refresh() {
-    if (statusProc.running) return
-    // pkexec (passwordless via polkit rule): channel + client counts need root.
-    statusProc.command = ["timeout", "10s", "pkexec", "--disable-internal-agent", root.helper, "status"]
+    if (statusProc.running || toggleProc.running || editingBusy) return
     statusProc.running = true
   }
 
   function toggle() {
-    if (toggleProc.running) return
+    if (isBusy || statusProc.running || editingBusy) return
     hotspotState = "busy"
     lastError = ""
     toggleProc.command = ["pkexec", root.helper, "toggle"]
@@ -97,14 +97,13 @@ Panel {
   }
 
   function generateQr() {
-    if (qrProc.running || !isOn) return
+    if (qrProc.running || !isOn || !opened || editingBusy) return
     qrLoading = true
-    qrProc.command = ["bash", root.qrScript]
+    qrError = ""
     qrProc.running = true
   }
 
-  function applyStatus(raw) {
-    var status = Status.parseHotspot(raw)
+  function applyStatus(status) {
     if (!status) {
       root.lastError = "Invalid hotspot status response"
       hotspotState = "error"
@@ -116,10 +115,6 @@ Panel {
       hotspotUplink = status.uplink
       hotspotChannel = status.channel
       hotspotClients = status.clients
-      if (qrSize === 0 && !qrProc.running) Qt.callLater(generateQr)
-      // Pull the passphrase straight from the user-owned secret file rather
-      // than from the status channel.
-      readPassword()
     } else if (root.isError) {
       // We're showing a failure. A fresh status of "off" is expected right
       // after a failed toggle (the AP hasn't come up), so don't let the
@@ -130,32 +125,10 @@ Panel {
     } else {
       hotspotState = "off"
       if (!root.editingSsid) hotspotSsid = status.ssid
-      hotspotPassword = ""
       hotspotUplink = ""
       hotspotChannel = ""
       hotspotClients = ""
     }
-  }
-
-  function readPassword() {
-    if (passReadProc.running) return
-    passReadProc.command = ["bash", "-c", "cat " + root.passwordFile]
-    passReadProc.running = true
-  }
-
-  function applyQr(raw) {
-    var lines = String(raw || "").trim().split(/\r?\n/).filter(function(l) { return l !== "" })
-    // Drop the meta line if present (kept for parity with omarchy-network-qr).
-    if (lines.length > 0 && lines[0].indexOf("meta\t") === 0) lines.shift()
-    if (lines.length < 2) return
-    var size = lines[0].length
-    if (size !== lines.length) return
-    for (var i = 0; i < lines.length; i++) {
-      if (lines[i].length !== size || !/^[01]+$/.test(lines[i])) return
-    }
-    qrRows = lines
-    qrSize = size
-    qrLoading = false
   }
 
   function copyPassword() {
@@ -169,7 +142,7 @@ Panel {
   }
 
   function startPasswordEdit() {
-    if (passwordBusy) return
+    if (editingBusy || isBusy) return
     if (editingSsid) cancelSsidEdit()
     passwordDraft = hotspotPassword || ""
     passwordError = ""
@@ -185,7 +158,7 @@ Panel {
   }
 
   function savePassword() {
-    if (passwordBusy) return
+    if (editingBusy || isBusy || qrLoading) return
     var draft = passwordDraft.trim()
     if (draft.length < 8) { passwordError = "Minimum 8 characters"; return }
     if (draft.length > 63) { passwordError = "Maximum 63 characters"; return }
@@ -199,7 +172,7 @@ Panel {
   }
 
   function startSsidEdit() {
-    if (ssidBusy) return
+    if (editingBusy || isBusy) return
     if (editingPassword) cancelPasswordEdit()
     ssidDraft = hotspotSsid || "OmarchyHotspot"
     ssidError = ""
@@ -217,7 +190,7 @@ Panel {
   }
 
   function saveSsid() {
-    if (ssidBusy) return
+    if (editingBusy || isBusy || qrLoading) return
     var draft = ssidDraft.trim()
     if (draft.length < 1) { ssidError = "SSID cannot be empty"; return }
     if (draft.length > 32) { ssidError = "Maximum 32 characters"; return }
@@ -268,9 +241,15 @@ Panel {
   // ---- Processes --------------------------------------------------------
   Process {
     id: statusProc
-    stdout: StdioCollector { waitForEnd: true; onStreamFinished: root.applyStatus(text) }
+    command: ["timeout", "10s", "pkexec", "--disable-internal-agent", root.helper, "status"]
+    stdout: StdioCollector { id: statusOut; waitForEnd: true }
     onExited: function(code) {
-      if (code !== 0 && hotspotState !== "busy") hotspotState = "error"
+      if (root.editingBusy) return
+      if (code === 0) root.applyStatus(Status.parseHotspot(statusOut.text))
+      else if (!root.isError) {
+        root.lastError = "Could not reach the hotspot helper"
+        root.hotspotState = "error"
+      }
     }
   }
 
@@ -284,20 +263,20 @@ Panel {
         root.lastError = detail ? detail.slice(0, 120) : ("exit " + code)
         root.hotspotState = "error"
       }
-      Qt.callLater(function() {
-        root.refresh()
-        if (root.isOn) root.generateQr()
-      })
+      Qt.callLater(root.refresh)
     }
   }
 
   Process {
     id: qrProc
-    stdout: StdioCollector { id: qrOut; waitForEnd: true; onStreamFinished: root.applyQr(text) }
-    stderr: StdioCollector { id: qrErr; waitForEnd: true }
+    command: ["bash", root.qrScript]
+    stdout: StdioCollector { id: qrOut; waitForEnd: true }
     onExited: function(code) {
-      if (code !== 0) root.lastError = String(qrErr.text || "").trim().slice(0, 120) || ("QR failed: exit " + code)
-      qrLoading = false
+      if (root.isOn) {
+        root.qrRows = code === 0 ? Status.parseQrMatrix(qrOut.text) : []
+        if (root.qrSize === 0) root.qrError = "Could not generate QR code. Use the refresh button to retry."
+      }
+      root.qrLoading = false
     }
   }
 
@@ -335,6 +314,7 @@ Panel {
     }
     onExited: function(code) {
       passwordBusy = false
+      pendingPassword = ""
       if (code !== 0) {
         passwordError = String(passErr.text || passOut.text || "").replace(/\s+/g, " ").trim().slice(0, 120) || ("exit " + code)
         return
@@ -348,15 +328,12 @@ Panel {
 
   // Reads the passphrase directly from the user-owned secret file (no root,
   // no passwordless pkexec), keeping it out of the status channel.
-  Process {
-    id: passReadProc
-    stdout: StdioCollector {
-      id: passReadOut
-      waitForEnd: true
-      onStreamFinished: function() {
-        if (root.isOn) root.hotspotPassword = String(passReadOut.text || "").trim()
-      }
-    }
+  FileView {
+    id: passwordView
+    path: root.opened && root.isOn ? root.passwordFile : ""
+    watchChanges: true
+    printErrors: false
+    onFileChanged: reload()
   }
 
   Timer {
@@ -383,8 +360,12 @@ Panel {
     }
   }
 
-  onHotspotStateChanged: {
-    if (isOn && qrSize === 0 && opened) Qt.callLater(generateQr)
+  onIsOnChanged: {
+    if (isOn) Qt.callLater(generateQr)
+    else {
+      qrRows = []
+      qrError = ""
+    }
   }
 
   // ---- Bar button -------------------------------------------------------
@@ -470,7 +451,7 @@ Panel {
           ToggleSwitch {
             id: powerSwitch
             checked: root.isOn
-            busy: root.isBusy
+             busy: root.isBusy || statusProc.running || root.editingBusy
             hasCursor: root.heroHasCursor
             foreground: root.foreground
             Layout.alignment: Qt.AlignVCenter
@@ -540,7 +521,7 @@ Panel {
 
           Text {
             width: parent.width
-            text: "⚠ HOTSPOT FAILED TO START"
+            text: "⚠ HOTSPOT UNAVAILABLE"
             color: root.urgent
             font.family: root.fontFamily
             font.pixelSize: Style.font.caption
@@ -611,13 +592,8 @@ Panel {
           }
         }
 
-        // White rounded canvas; only dark modules paint. Same rendering
-        // approach as omarchy.wifiqr.
         Rectangle {
-          id: qrCanvas
-          readonly property int moduleSize: root.qrSize > 0
-            ? Math.max(4, Math.floor(Style.space(240) / root.qrSize))
-            : 0
+          readonly property int moduleSize: Math.max(1, Math.floor(Math.min(Style.space(240), parent.width) / Math.max(1, root.qrSize)))
 
           visible: root.showingQr
           width: root.qrSize * moduleSize
@@ -626,33 +602,36 @@ Panel {
           radius: Style.cornerRadius
           anchors.horizontalCenter: parent.horizontalCenter
 
-          Grid {
+          Canvas {
             anchors.fill: parent
-            columns: root.qrSize
-
-            Repeater {
-              model: root.qrSize * root.qrSize
-
-              Rectangle {
-                required property int index
-                readonly property int matrixRow: Math.floor(index / root.qrSize)
-                readonly property int matrixColumn: index % root.qrSize
-
-                width: qrCanvas.moduleSize
-                height: qrCanvas.moduleSize
-                color: root.qrRows[matrixRow].charAt(matrixColumn) === "1" ? "#111111" : "transparent"
+            readonly property var matrix: root.qrRows
+            onMatrixChanged: requestPaint()
+            onWidthChanged: requestPaint()
+            onVisibleChanged: if (visible) requestPaint()
+            onPaint: {
+              var ctx = getContext("2d")
+              ctx.clearRect(0, 0, width, height)
+              ctx.fillStyle = "#111111"
+              var step = parent.moduleSize
+              for (var y = 0; y < matrix.length; y++) {
+                var row = matrix[y]
+                for (var x = 0; x < row.length; x++) {
+                  if (row.charAt(x) === "1") ctx.fillRect(x * step, y * step, step, step)
+                }
               }
             }
           }
         }
 
         Text {
-          visible: root.qrLoading
-          text: "Generating QR code…"
-          color: Qt.darker(root.foreground, 1.4)
+          visible: root.qrLoading || root.qrError !== ""
+          width: parent.width
+          text: root.qrLoading ? "Generating QR code…" : root.qrError
+          color: root.qrLoading ? Qt.darker(root.foreground, 1.4) : root.urgent
           font.family: root.fontFamily
           font.pixelSize: Style.font.bodySmall
-          anchors.horizontalCenter: parent.horizontalCenter
+          horizontalAlignment: Text.AlignHCenter
+          wrapMode: Text.WordWrap
         }
 
         // Normal state: SSID · Password

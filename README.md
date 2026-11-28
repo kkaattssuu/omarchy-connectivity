@@ -21,7 +21,7 @@ Your wireless driver must support concurrent managed and AP interfaces; check `i
 
 ## Stability and verification
 
-The setup script can be rerun when existing system files match the bundled versions. It stops before changing files if an existing installation differs. The combined popup displays failed operations and panel loading errors. Hotspot status polling runs while its popup is open; the bundled detail panel also stops polling when closed. Bluetooth power operations have a 15-second deadline.
+The setup script can be rerun when existing system files match the bundled versions. It stops before changing files if an existing installation differs. The combined popup displays failed operations and panel loading errors. Pausing over the bar icon checks hotspot status once; the popup refreshes it while open. The hotspot detail panel stops polling when closed and watches the password file while open and broadcasting. Bluetooth power operations have a 15-second deadline.
 
 Developer checks (Node.js is only needed for tests):
 
@@ -39,4 +39,4 @@ Hotspot code is included from [Omarchy Hotspot](https://github.com/shivamnarkar4
 
 Bundled network and Bluetooth panels derive from Omarchy, copyright David Heinemeier Hansson, MIT; see [LICENSE.omarchy](LICENSE.omarchy).
 
-Hotspot configuration rendering validates bounded SSID and password snapshots, including direct edits to persistent state. Existing hotspot setups must update the root-owned helper to receive this fix. The setup script stops if an older helper differs; review and replace the installed helper through a privileged terminal.
+Hotspot configuration rendering validates bounded SSID and password snapshots, including direct edits to persistent state. Existing hotspot setups need the updated root-owned helper for startup cleanup and status fixes. The setup script stops if an older helper differs; review and replace the installed helper through a privileged terminal.

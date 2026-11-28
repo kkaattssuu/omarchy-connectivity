@@ -7,6 +7,50 @@ HELPER = pathlib.Path(__file__).resolve().parents[1] / "hotspot/src/omarchy-hots
 SOURCE = HELPER.read_text().split("# The passwordless pkexec polkit rule")[0]
 
 class ConfigTests(unittest.TestCase):
+    def test_default_ssid_can_be_rendered_on_fresh_and_older_installs(self):
+        for old_default in ("", "OmarchyHotspot\n"):
+            with self.subTest(old_default=old_default), tempfile.TemporaryDirectory() as tmp:
+                script = SOURCE + r'''
+STATE_DIR="$1"
+RUN_DIR="$1/run"
+PASS_FILE="$1/password"
+SSID_FILE="$1/ssid"
+AP_CONF="$RUN_DIR/hostapd.conf"
+printf '%s' "$2" >"$SSID_FILE"
+printf '%s' "safe_password" >"$PASS_FILE"
+protect_passfile() { :; }
+station_channel() { echo 1; }
+station_width() { echo 20; }
+ensure_state
+write_hostapd_conf
+'''
+                subprocess.run(["bash", "-c", script, "test", tmp, old_default], check=True)
+                self.assertIn("ssid=OmarchyHotspot\n", (pathlib.Path(tmp) / "run/hostapd.conf").read_text())
+
+    def test_startup_failure_runs_cleanup(self):
+        script = SOURCE + r'''
+ensure_state() { :; }
+station_channel_allows_ap() { :; }
+ensure_vif() { :; }
+write_hostapd_conf() { return 42; }
+stop_ap() { printf 'cleaned up'; }
+start_ap
+'''
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 42)
+        self.assertEqual(result.stdout, "cleaned up")
+
+    def test_status_without_uplink_or_channel_stays_on(self):
+        script = SOURCE + r'''
+hotspot_on() { :; }
+iw() { return 1; }
+uplink_iface() { :; }
+ap_ssid() { echo "My Hotspot"; }
+status_text
+'''
+        result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout, "on My Hotspot - 0 0\n")
+
     def render(self, ssid, password):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

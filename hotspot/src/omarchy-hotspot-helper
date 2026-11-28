@@ -10,6 +10,7 @@
 #
 # Started via pkexec by the panel; a polkit rule makes that passwordless.
 set -euo pipefail
+umask 077
 
 VIF="ap0"
 RUN_DIR="/run/omarchy-hotspot"
@@ -221,8 +222,9 @@ ensure_state() {
   if [ ! -s "$PASS_FILE" ]; then
     tr -dc 'A-Za-z0-9' </dev/urandom | head -c 10 >"$PASS_FILE" || true
   fi
-  if [ ! -s "$SSID_FILE" ]; then
-    echo "OmarchyHotspot" >"$SSID_FILE" || true
+  # Older helpers wrote a newline after the default, which hostapd validation rejects.
+  if [ ! -s "$SSID_FILE" ] || cmp -s "$SSID_FILE" <(printf 'OmarchyHotspot\n'); then
+    printf '%s' "OmarchyHotspot" >"$SSID_FILE"
   fi
   protect_passfile
 }
@@ -339,37 +341,30 @@ EOF
   chmod 600 "$AP_CONF"
 }
 
-start_ap() {
+start_ap() (
   ensure_state
+  # Roll back partial startup through the same cleanup path as a normal stop.
+  trap 'rc=$?; if (( rc != 0 )); then stop_ap; fi' EXIT
   # iwlwifi's self-managed regdomain forbids beaconing on many 5 GHz
   # channels while the station is connected there. Move the station to the
   # same network's 2.4 GHz BSS first; the AP then mirrors that channel.
   if ! station_channel_allows_ap; then
     switch_station_to_24ghz || exit 1
   fi
-  if ! ensure_vif; then
-    restore_station_band
-    exit 1
-  fi
+  ensure_vif
   write_hostapd_conf
 
   ip link set "$VIF" up
   systemctl stop omarchy-hotspot 2>/dev/null || true
   # Transient unit: keeps hostapd in foreground (no -B fork bugs), logs to
   # journald, and survives the pkexec session.
-  if ! systemd-run --unit=omarchy-hotspot --collect hostapd "$AP_CONF"; then
-    iw dev "$VIF" del 2>/dev/null || true
-    restore_station_band
-    exit 1
-  fi
+  systemd-run --unit=omarchy-hotspot --collect hostapd "$AP_CONF"
   sleep 1
   if ! systemctl is-active --quiet omarchy-hotspot; then
     echo "hostapd failed to start (journalctl -u omarchy-hotspot)" >&2
-    iw dev "$VIF" del 2>/dev/null || true
-    restore_station_band
     exit 1
   fi
-  ip addr replace "$AP_GATEWAY/24" dev "$VIF" 2>/dev/null || true
+  ip addr replace "$AP_GATEWAY/24" dev "$VIF"
   ip link set "$VIF" up
 
   # Forward + NAT through the default route (any uplink, VLAN included).
@@ -402,7 +397,7 @@ start_ap() {
     servers=(--server=1.1.1.1 --server=1.0.0.1)
   fi
   systemctl stop omarchy-hotspot-dns 2>/dev/null || true
-  systemd-run --unit=omarchy-hotspot-dns --collect dnsmasq \
+  systemd-run --unit=omarchy-hotspot-dns --collect --property=Type=exec dnsmasq \
     --keep-in-foreground \
     --interface="$VIF" \
     --bind-interfaces \
@@ -411,7 +406,12 @@ start_ap() {
     --log-dhcp \
     "${servers[@]}" \
     --dhcp-range=10.42.0.10,10.42.0.200,255.255.255.0,12h
-}
+  sleep 1
+  if ! systemctl is-active --quiet omarchy-hotspot-dns; then
+    echo "dnsmasq failed to start (journalctl -u omarchy-hotspot-dns)" >&2
+    exit 1
+  fi
+)
 
 stop_ap() {
   systemctl stop omarchy-hotspot 2>/dev/null || true
@@ -435,16 +435,13 @@ status_text() {
     echo "off $(ap_ssid)"
     return
   fi
-  local iface channel clients
-  iface="$(station_iface)"
-  channel="$(iw dev "$iface" info 2>/dev/null | awk '/channel/ { print $2; exit }')"
-  if [ -z "$channel" ]; then
-    channel="$(iw dev "$VIF" info 2>/dev/null | awk '/channel/ { print $2; exit }')"
-  fi
+  local channel clients uplink
+  channel="$(iw dev "$VIF" info 2>/dev/null | awk '/channel/ { print $2; exit }' || true)"
+  uplink="$(uplink_iface)"
   clients="$(iw dev "$VIF" station dump 2>/dev/null | grep -c '^Station' || true)"
   # The passphrase is intentionally NOT echoed here; the bar reads it directly
   # from the secret file (owned by the user) to keep it out of this channel.
-  echo "on $(ap_ssid) $(uplink_iface) ${channel:-} ${clients:-0}"
+  printf 'on %s %s %s %s\n' "$(ap_ssid)" "${uplink:--}" "${channel:-0}" "${clients:-0}"
 }
 
 set_password() {
@@ -559,6 +556,15 @@ run_tests() {
 # subcommands (debug/sniff/test) stay available to direct root invocation
 # (e.g. `sudo omarchy-hotspot-helper debug`) but not via the passwordless path.
 helper_dispatch() {
+  case "$1" in
+    toggle|set-password|set-ssid)
+      exec 9>/run/lock/omarchy-hotspot.lock
+      if ! flock -n 9; then
+        echo "Another hotspot operation is already running" >&2
+        return 1
+      fi
+      ;;
+  esac
   case "$1" in
     status) status_text ;;
     toggle)
