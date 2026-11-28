@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "osean.connectivity",
   "name": "Connectivity",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "author": "Osean Sterling (@kkaattssuu)",
   "description": "One bar icon and popup for Wi-Fi, Bluetooth, and the mobile hotspot",
   "kinds": [

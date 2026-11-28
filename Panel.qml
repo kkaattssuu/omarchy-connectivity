@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.Layouts
 import Quickshell
 import Quickshell.Io
 import Quickshell.Networking
@@ -34,15 +33,18 @@ Panel {
   readonly property var wiredDevice: findDevice(DeviceType.Wired)
   readonly property var wifiNetworkObjects: wifiDevice && wifiDevice.networks ? wifiDevice.networks.values : []
   readonly property var connectedWifi: findConnectedWifiNetwork()
+  readonly property string connectedSsid: connectedWifi ? String(connectedWifi.name || "") : ""
+  readonly property bool ethernetConnected: !!wiredDevice && wiredDevice.connected
   readonly property bool networkManagerAvailable: Networking.backend === NetworkBackendType.NetworkManager
   readonly property bool wifiOn: Networking.wifiEnabled
+  readonly property bool wifiToggleAvailable: networkManagerAvailable && !!wifiDevice
   readonly property int wifiSignal: connectedWifi
     ? Math.round((connectedWifi.signalStrength || 0) * 100) : -1
 
   // ---- Bluetooth ---------------------------------------------------------
   readonly property var adapter: Bluetooth.defaultAdapter
   readonly property var connectedBtDevices: {
-    var list = toArray(Bluetooth.devices ? Bluetooth.devices.values : [])
+    var list = Bluetooth.devices ? Bluetooth.devices.values : []
     var connected = []
     for (var i = 0; i < list.length; i++) {
       var device = list[i]
@@ -54,25 +56,30 @@ Panel {
 
   // ---- Hotspot -----------------------------------------------------------
   // Kept in sync by the same helper the standalone hotspot widget uses.
-  property string hotspotState: "off"  // "off" | "on"
+  property string hotspotState: "unknown"
   property string hotspotSsid: ""
-  property string hotspotUplink: ""
-  property string hotspotChannel: ""
-  property string hotspotClients: "0"
+  property int hotspotClients: 0
   property bool hotspotBusy: false
-  property bool hotspotStatusFailed: false
+  readonly property bool hotspotToggleAvailable: hotspotState === "on" || hotspotState === "off"
 
   // ---- Keyboard cursor ---------------------------------------------------
   property bool cursorActive: false
   property int focusIndex: 0
-  readonly property int rowCount: 3
+  readonly property var detailSources: [
+    Qt.resolvedUrl("details/network/Panel.qml"),
+    Qt.resolvedUrl("details/bluetooth/Panel.qml"),
+    Qt.resolvedUrl("hotspot/plugin/Panel.qml")
+  ]
+  readonly property int rowCount: detailSources.length
+  property int detailIndex: -1
+  readonly property var detailLoader: detailIndex >= 0 ? detailLoaders.itemAt(detailIndex) : null
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
   property string actionError: ""
 
   readonly property string mainIcon: {
-    if (wiredDevice && wiredDevice.connected) return "󰈀"
+    if (ethernetConnected) return "󰈀"
     if (connectedWifi) return wifiIconFor(wifiSignal)
     if (wifiDevice && wifiDevice.connected) return "󰖩"
     if (!wifiOn) return "󰖪"
@@ -80,17 +87,14 @@ Panel {
   }
 
   readonly property string wifiDescription: {
-    if (wiredDevice && wiredDevice.connected) {
-      return strings.t("wifi.ethernet").arg(String(wiredDevice.name || ""))
-    }
     if (!wifiDevice) return strings.t("wifi.noAdapter")
     if (!wifiOn) return strings.t("wifi.off")
     if (connectedWifi) {
-      var ssid = String(connectedWifi.ssid || "").trim()
       return strings.t("wifi.connected")
-        .arg(ssid !== "" ? ssid : strings.t("wifi.disconnected"))
+        .arg(connectedSsid !== "" ? connectedSsid : strings.t("status.connected"))
         .arg(Commons.I18n.formatNumber(Math.max(0, wifiSignal)))
     }
+    if (wifiDevice.connected) return strings.t("status.connected")
     return strings.t("wifi.disconnected")
   }
 
@@ -105,31 +109,23 @@ Panel {
   }
 
   readonly property string hotspotDescription: {
-    if (hotspotBusy) return strings.t("hotspot.busy")
-    if (hotspotStatusFailed) return strings.t("hotspot.error")
-    if (hotspotState === "on") {
-      var count = parseInt(hotspotClients, 10)
-      if (!isFinite(count) || count < 0) count = 0
-      var ssid = hotspotSsid !== "" ? hotspotSsid : "OmarchyHotspot"
-      if (count === 0) return strings.t("hotspot.noClients").arg(ssid)
-      return strings.tn("hotspot.clients", count)
-        .arg(ssid)
-        .arg(Commons.I18n.formatNumber(count))
+    if (hotspotState === "on" && !hotspotBusy) {
+      return hotspotWord + " · " + hotspotSsid
     }
-    return strings.t("hotspot.off")
+    if (hotspotState === "unavailable") return strings.t("hotspot.error")
+    return hotspotWord
   }
 
   readonly property string wifiWord: {
-    if (wiredDevice && wiredDevice.connected) return strings.t("status.ethernet")
+    if (!wifiDevice) return strings.t("wifi.noAdapter")
     if (!wifiOn) return strings.t("status.off")
-    if (connectedWifi) {
-      var ssid = String(connectedWifi.ssid || "").trim()
-      return ssid !== "" ? ssid : strings.t("status.online")
-    }
+    if (connectedSsid !== "") return connectedSsid
+    if (wifiDevice.connected) return strings.t("status.connected")
     return strings.t("status.offline")
   }
 
   readonly property string bluetoothWord: {
+    if (!adapter) return strings.t("bluetooth.noAdapter")
     if (!bluetoothOn) return strings.t("status.off")
     var count = connectedBtDevices.length
     if (count === 0) return strings.t("status.on")
@@ -137,26 +133,24 @@ Panel {
       .arg(Commons.I18n.formatNumber(count))
   }
 
-  readonly property string hotspotWord: hotspotState === "on"
-    ? strings.t("status.on") : strings.t("status.off")
+  readonly property string hotspotWord: {
+    if (hotspotBusy) return strings.t("hotspot.busy")
+    if (hotspotState === "unknown") return strings.t("hotspot.checking")
+    if (hotspotState === "unavailable") return strings.t("hotspot.unavailable")
+    if (hotspotState === "off") return strings.t("status.off")
+    return strings.tn("hotspot.clients", hotspotClients)
+      .arg(Commons.I18n.formatNumber(hotspotClients))
+  }
 
-  readonly property string summary: strings.t("tooltip.summary")
+  readonly property string radioSummary: strings.t("tooltip.summary")
     .arg(wifiWord)
     .arg(bluetoothWord)
     .arg(hotspotWord)
-
-  function toArray(values) {
-    if (!values) return []
-    if (Array.isArray(values)) return values.slice()
-    var length = Number(values.length || 0)
-    if (!isFinite(length) || length <= 0) return []
-    var list = []
-    for (var i = 0; i < length; i++) list.push(values[i])
-    return list
-  }
+  readonly property string summary: ethernetConnected
+    ? strings.t("tooltip.withEthernet").arg(radioSummary) : radioSummary
 
   function findDevice(type) {
-    var devices = toArray(netDevices)
+    var devices = netDevices
     var fallback = null
     for (var i = 0; i < devices.length; i++) {
       var device = devices[i]
@@ -168,7 +162,7 @@ Panel {
   }
 
   function findConnectedWifiNetwork() {
-    var networks = toArray(wifiNetworkObjects)
+    var networks = wifiNetworkObjects
     for (var i = 0; i < networks.length; i++) {
       if (networks[i] && networks[i].connected) return networks[i]
     }
@@ -187,12 +181,12 @@ Panel {
   }
 
   function toggleWifi() {
-    if (!networkManagerAvailable) return
+    if (!wifiToggleAvailable) return
     Networking.wifiEnabled = !Networking.wifiEnabled
   }
 
   function toggleBluetooth() {
-    if (bluetoothPowerProc.running) return
+    if (!adapter || bluetoothPowerProc.running) return
     actionError = ""
     bluetoothPowerProc.command = ["timeout", "15s", "omarchy-bluetooth-power", root.bluetoothOn ? "off" : "on"]
     bluetoothPowerProc.running = true
@@ -206,10 +200,9 @@ Panel {
   }
 
   function toggleHotspot() {
-    if (hotspotBusy || hotspotStatusProc.running) return
+    if (!hotspotToggleAvailable || hotspotBusy || hotspotStatusProc.running) return
     actionError = ""
     hotspotBusy = true
-    hotspotStatusFailed = false
     hotspotToggleProc.running = true
   }
 
@@ -218,28 +211,12 @@ Panel {
     hotspotStatusProc.running = true
   }
 
-  function applyHotspotStatus(raw) {
-    if (hotspotBusy) return
-    var status = Status.parseHotspot(raw)
-    hotspotStatusFailed = !status
-    if (!status) return
-    hotspotState = status.state
-    hotspotSsid = status.ssid
-    hotspotUplink = status.uplink
-    hotspotChannel = status.channel
-    hotspotClients = status.clients
-  }
-
   function moveCursor(delta) {
-    if (!cursorActive) {
-      cursorActive = true
-      return
-    }
+    cursorActive = true
     focusIndex = (focusIndex + delta + rowCount) % rowCount
   }
 
   function activateCursor() {
-    if (!cursorActive) return
     openDetails(focusIndex)
   }
 
@@ -247,46 +224,45 @@ Panel {
     if (index < 0 || index >= rowCount) return
     focusIndex = index
     actionError = ""
-    var sources = [
-      Qt.resolvedUrl("details/network/Panel.qml"),
-      Qt.resolvedUrl("details/bluetooth/Panel.qml"),
-      Qt.resolvedUrl("hotspot/plugin/Panel.qml")
-    ]
-    if (details.item) details.item.close()
-    if (String(details.source) === String(sources[index]) && details.item) {
+    if (detailLoader && detailLoader.item && detailIndex !== index) detailLoader.item.close()
+    detailIndex = index
+    var loader = detailLoaders.itemAt(index)
+    if (loader.item) {
       root.close()
-      details.item.open()
+      loader.item.open()
     } else {
-      details.setSource(sources[index], { bar: root.bar, manageIpc: false })
+      loader.setSource(detailSources[index], { bar: root.bar, settings: root.settings, manageIpc: false })
     }
   }
 
-  // Reuse the original panels, anchored at the combined icon. Their own
-  // bar buttons are transparent and cannot receive input.
-  Loader {
-    id: details
-    anchors.fill: parent
-    opacity: 0
-    enabled: false
-    onLoaded: {
-      root.close()
-      item.open()
-    }
-    onStatusChanged: {
-      if (status === Loader.Error) {
-        root.actionError = strings.t("panel.loadError")
-        root.open()
+  // Keep visited panels alive so switching views cannot interrupt operations or cleanup.
+  Repeater {
+    id: detailLoaders
+    model: root.rowCount
+    Loader {
+      anchors.fill: parent
+      opacity: 0
+      enabled: false
+      onLoaded: {
+        root.close()
+        item.open()
+      }
+      onStatusChanged: {
+        if (status === Loader.Error) {
+          root.actionError = strings.t("panel.loadError")
+          root.open()
+        }
       }
     }
   }
 
   Connections {
-    target: details.item
+    target: root.detailLoader ? root.detailLoader.item : null
     ignoreUnknownSignals: true
     function onBackRequested() {
-      if (details.item) details.item.close()
-      root.cursorActive = true
+      root.detailLoader.item.close()
       root.open()
+      root.setRow(root.focusIndex)
     }
   }
 
@@ -302,6 +278,11 @@ Panel {
     bar: root.bar
     iconComponent: root.connectivityIcon
     tooltipText: root.summary
+    onTooltipHoveredChanged: {
+      if (tooltipHovered && !root.opened) hoverRefresh.restart()
+      else hoverRefresh.stop()
+    }
+    onTooltipTextChanged: if (tooltipHovered && bar) bar.showTooltip(button, tooltipText)
     onPressed: function(button) {
       if (button !== Qt.LeftButton) return
       if (root.opened) root.close()
@@ -362,7 +343,7 @@ Panel {
         PanelHero {
           width: parent.width
           title: strings.t("panel.title")
-          meta: root.summary
+          meta: root.ethernetConnected ? strings.t("status.ethernet") : ""
           iconComponent: root.connectivityIcon
           foreground: root.foreground
           fontFamily: root.fontFamily
@@ -375,8 +356,13 @@ Panel {
         ConnectionRow {
           width: parent.width
           label: strings.t("wifi.label")
+          icon: root.connectedWifi ? root.wifiIconFor(root.wifiSignal) : "󰖩"
+          connected: root.wifiOn && !!root.wifiDevice && root.wifiDevice.connected
           description: root.wifiDescription
           checked: root.wifiOn
+          canToggle: root.wifiToggleAvailable
+          detailsHint: strings.t("panel.openDetails").arg(label)
+          toggleHint: strings.t("panel.togglePower").arg(label)
           hasCursor: root.cursorActive && root.focusIndex === 0
           foreground: root.foreground
           accent: root.accent
@@ -389,8 +375,13 @@ Panel {
         ConnectionRow {
           width: parent.width
           label: strings.t("bluetooth.label")
+          icon: "󰂯"
+          connected: root.bluetoothOn && root.connectedBtDevices.length > 0
           description: root.bluetoothDescription
           checked: root.bluetoothOn
+          canToggle: !!root.adapter
+          detailsHint: strings.t("panel.openDetails").arg(label)
+          toggleHint: strings.t("panel.togglePower").arg(label)
           busy: bluetoothPowerProc.running
           hasCursor: root.cursorActive && root.focusIndex === 1
           foreground: root.foreground
@@ -404,14 +395,19 @@ Panel {
         ConnectionRow {
           width: parent.width
           label: strings.t("hotspot.label")
+          icon: "󰀃"
+          connected: root.hotspotState === "on" && !root.hotspotBusy
           description: root.hotspotDescription
           checked: root.hotspotState === "on"
+          canToggle: root.hotspotToggleAvailable
+          detailsHint: strings.t("panel.openDetails").arg(label)
+          toggleHint: strings.t("panel.togglePower").arg(label)
           hasCursor: root.cursorActive && root.focusIndex === 2
           foreground: root.foreground
           accent: root.accent
           fontFamily: root.fontFamily
           onHovered: function(hovered) { if (hovered) root.setRow(2) }
-           busy: root.hotspotBusy || hotspotStatusProc.running
+          busy: root.hotspotBusy || hotspotStatusProc.running
           onClicked: root.openDetails(2)
           onToggled: root.toggleHotspot()
         }
@@ -445,12 +441,12 @@ Panel {
   Process {
     id: hotspotStatusProc
     command: ["timeout", "10s", "pkexec", "--disable-internal-agent", root.hotspotHelper, "status"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.applyHotspotStatus(text)
-    }
+    stdout: StdioCollector { id: hotspotStatusOutput; waitForEnd: true }
     onExited: function(code) {
-      if (code !== 0 && !root.hotspotBusy) root.hotspotStatusFailed = true
+      var status = code === 0 ? Status.parseHotspot(hotspotStatusOutput.text) : null
+      root.hotspotSsid = status ? status.ssid : ""
+      root.hotspotClients = status ? Number(status.clients) : 0
+      root.hotspotState = status ? status.state : "unavailable"
     }
   }
 
@@ -458,11 +454,17 @@ Panel {
     id: hotspotToggleProc
     command: ["pkexec", root.hotspotHelper, "toggle"]
     onExited: function(code) {
+      root.hotspotState = "unknown"
       root.hotspotBusy = false
-      if (code !== 0) root.hotspotStatusFailed = true
       if (code !== 0) root.actionError = strings.t("hotspot.toggleError")
       Qt.callLater(root.refreshHotspot)
     }
+  }
+
+  Timer {
+    id: hoverRefresh
+    interval: 220
+    onTriggered: root.refreshHotspot()
   }
 
   Timer {
@@ -475,16 +477,16 @@ Panel {
 
   onOpenedChanged: {
     if (root.opened) {
-      if (details.item && details.item.opened) details.item.close()
+      if (detailLoader && detailLoader.item && detailLoader.item.opened) detailLoader.item.close()
+      hoverRefresh.stop()
       hotspotRefreshTimer.restart()
       refreshHotspot()
-      cursorActive = false
-      focusIndex = 0
       Qt.callLater(function() {
         if (keyCatcher) keyCatcher.forceActiveFocus()
       })
     } else {
       hotspotRefreshTimer.stop()
+      cursorActive = false
     }
   }
 }

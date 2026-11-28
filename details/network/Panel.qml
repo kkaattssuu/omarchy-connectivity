@@ -14,8 +14,6 @@ Panel {
   signal backRequested()
   moduleName: "omarchy.network"
   ipcTarget: "omarchy.network"
-  // manageIpc: false so this panel can own the single IpcHandler the target
-  // permits — needed for the toggleNetwork method below.
   manageIpc: false
 
   // Centralized close so callers can't forget to drop the passphrase prompt.
@@ -209,23 +207,6 @@ Panel {
     if (!networkManagerAvailable) return
     Networking.wifiEnabled = !Networking.wifiEnabled
     Qt.callLater(function() { root.refresh(true) })
-  }
-
-  ShellIpc {
-    target: "omarchy.network"
-
-    function open() { root.open() }
-    function close() { root.close() }
-    function show() { root.open() }
-    function hide() { root.close() }
-    function toggle() { root.toggle() }
-    function toggleNetwork() { root.toggleNetwork() }
-    // Compat routes for configs that summon the centered cards through the
-    // network target; both cards are their own plugins now.
-    function showQr() { root.summonWifiQr(true) }
-    function speedTest() { root.summonSpeedTest() }
-    function openCaptivePortal() { root.openCaptivePortal() }
-    function checkConnectivity() { root.checkConnectivity() }
   }
 
   function activateHeader() {
@@ -830,7 +811,7 @@ Panel {
 
   function clearNetworkAction() {
     actionTimeout.stop()
-    if (actionKind === "connect") passwordSsid = ""
+    if (actionKind === "connect") cancelPasswordPrompt()
     failureSsid = ""
     failureReason = ""
     actionSsid = ""
@@ -872,7 +853,9 @@ Panel {
   }
 
   function connectEnterprise(ssid, identity, passphrase) {
+    if (enterpriseConnect.running) return
     runNetworkAction("connect", networkForSsid(ssid), function(network) {
+      enterpriseConnect.ssid = ssid
       enterpriseConnect.secret = passphrase
       enterpriseConnect.command = ["bash", "-c", Model.enterpriseConnectScript, "nmcli-eap", ssid, identity]
       enterpriseConnect.running = true
@@ -883,11 +866,18 @@ Panel {
   // The password goes over stdin, never argv.
   Process {
     id: enterpriseConnect
+    property string ssid: ""
     property string secret: ""
     stdinEnabled: true
     onStarted: {
       write(secret + "\n")
       secret = ""
+    }
+    onExited: function(code) {
+      if (code !== 0 && root.actionKind === "connect" && root.actionSsid === ssid)
+        root.failNetworkAction(root.networkForSsid(ssid), root.connectionFailReasons.WifiClientFailed)
+      else if (code === 0)
+        root.checkActionCompletion(root.networkForSsid(ssid))
     }
   }
 
@@ -910,8 +900,6 @@ Panel {
 
   implicitWidth: button.implicitWidth
   implicitHeight: button.implicitHeight
-
-  Component.onCompleted: refresh()
 
   // Pulls everything we want about the active route's interface in one shot.
   Process {
@@ -2085,7 +2073,7 @@ Panel {
           anchors.fill: parent
           horizontalAlignment: Text.AlignHCenter
           verticalAlignment: Text.AlignVCenter
-          text: row.isFailed ? Commons.I18n.t("network.wrongPassword") : Commons.I18n.t("network.connecting")
+          text: row.isFailed ? root.failureReason : Commons.I18n.t("network.connecting")
           color: row.isFailed ? root.bar.urgent : root.bar.foreground
           font.family: root.bar.fontFamily
           font.pixelSize: Style.font.bodySmall

@@ -14,14 +14,13 @@ Panel {
   signal backRequested()
   moduleName: "omarchy.bluetooth"
   ipcTarget: "omarchy.bluetooth"
-  // manageIpc: false so this panel can own the single IpcHandler the target
-  // permits — needed for the toggleBluetooth method below.
   manageIpc: false
 
   // Address -> "connecting" | "disconnecting" | "forgetting".
   // The actual Bluetooth sequencing lives in bin/omarchy-bluetooth-device;
   // this map only keeps the panel responsive while BlueZ catches up.
   property var pendingActions: ({})
+  property bool powerFailed: false
 
   readonly property var adapter: Bluetooth.defaultAdapter
 
@@ -282,11 +281,7 @@ Panel {
   }
 
   function disconnectDevice(device) {
-    if (!device || !device.address) return
-    if (!device.connected) return
-    setPendingAction(device.address, "disconnecting")
-    if (device.disconnect) device.disconnect()
-    Quickshell.execDetached(deviceCommand("disconnect", device.address))
+    if (device && device.connected) runDeviceAction(device, "disconnect", "disconnecting")
   }
 
   function forgetDevice(device) {
@@ -635,19 +630,15 @@ Panel {
   // switch only moves once BlueZ catches up, so a second click inside that window
   // would re-read the old state and undo the first.
   function toggleBluetooth() {
-    if (!adapter) return
-    Quickshell.execDetached(["omarchy-bluetooth-power", adapter.enabled ? "off" : "on"])
+    if (!adapter || powerProc.running) return
+    powerFailed = false
+    powerProc.command = ["timeout", "15s", "omarchy-bluetooth-power", adapter.enabled ? "off" : "on"]
+    powerProc.running = true
   }
 
-  ShellIpc {
-    target: "omarchy.bluetooth"
-
-    function open() { root.open() }
-    function close() { root.close() }
-    function show() { root.open() }
-    function hide() { root.close() }
-    function toggle() { root.toggle() }
-    function toggleBluetooth() { root.toggleBluetooth() }
+  Process {
+    id: powerProc
+    onExited: function(code) { root.powerFailed = code !== 0 }
   }
 
   BarIconButton {
@@ -727,6 +718,7 @@ Panel {
             id: powerSwitch
             visible: !!root.adapter
             checked: !!root.adapter && root.adapter.enabled
+            busy: powerProc.running
             hasCursor: root.headerHasCursor
             foreground: root.bar.foreground
             anchors.right: parent.right
@@ -780,6 +772,17 @@ Panel {
         // grow the popup past the screen.
         PanelSeparator {
           foreground: root.bar.foreground
+        }
+
+        Text {
+          visible: root.powerFailed
+          width: parent.width
+          text: Commons.I18n.t("bluetooth.powerFailed", "Bluetooth power could not be changed.")
+          textFormat: Text.PlainText
+          color: root.bar.urgent
+          font.family: root.bar.fontFamily
+          font.pixelSize: Style.font.bodySmall
+          wrapMode: Text.WordWrap
         }
 
         Column {
