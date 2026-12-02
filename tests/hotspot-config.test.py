@@ -51,6 +51,49 @@ status_text
         result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
         self.assertEqual(result.stdout, "on My Hotspot - 0 0\n")
 
+    def test_hotspot_forwarding_is_restored(self):
+        script = SOURCE + r'''
+FORWARDING_STATE="$1/restore-ip-forward"
+forwarding_file="$1/ip-forward"
+dns_failure="$3"
+printf '%s\n' "$2" >"$forwarding_file"
+ensure_state() { :; }
+station_channel_allows_ap() { :; }
+ensure_vif() { :; }
+write_hostapd_conf() { :; }
+restore_station_band() { :; }
+ip() { :; }
+iw() { :; }
+iptables() { :; }
+sleep() { :; }
+systemctl() { :; }
+systemd-run() {
+  [[ "$*" != *omarchy-hotspot-dns* ]] || return "$dns_failure"
+}
+sysctl() {
+  case "$*" in
+    "-n net.ipv4.ip_forward") cat "$forwarding_file" ;;
+    "-q -w net.ipv4.ip_forward=1") printf '1\n' >"$forwarding_file" ;;
+    "-q -w net.ipv4.ip_forward=0") printf '0\n' >"$forwarding_file" ;;
+    *) return 99 ;;
+  esac
+}
+trap 'cat "$forwarding_file"' EXIT
+start_ap
+test "$(cat "$forwarding_file")" = 1
+stop_ap
+'''
+        for initial in (0, 1):
+            for dns_failure in (0, 42):
+                with self.subTest(initial=initial, dns_failure=dns_failure), tempfile.TemporaryDirectory() as tmp:
+                    result = subprocess.run(
+                        ["bash", "-c", script, "test", tmp, str(initial), str(dns_failure)],
+                        capture_output=True, text=True,
+                    )
+                    self.assertEqual(result.returncode, dns_failure, result.stderr)
+                    self.assertEqual(result.stdout, f"{initial}\n")
+                    self.assertFalse((pathlib.Path(tmp) / "restore-ip-forward").exists())
+
     def render(self, ssid, password):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)

@@ -19,6 +19,7 @@ PASS_FILE="$STATE_DIR/password"
 SSID_FILE="$STATE_DIR/ssid"
 AP_CONF="$RUN_DIR/hostapd.conf"
 AP_PID="$RUN_DIR/hostapd.pid"
+FORWARDING_STATE="$RUN_DIR/restore-ip-forward"
 BAND_STATE="$STATE_DIR/band-switch"
 AP_SUBNET="10.42.0.0/24"
 AP_GATEWAY="10.42.0.1"
@@ -344,7 +345,7 @@ EOF
 start_ap() (
   ensure_state
   # Roll back partial startup through the same cleanup path as a normal stop.
-  trap 'rc=$?; if (( rc != 0 )); then stop_ap; fi' EXIT
+  trap 'rc=$?; if (( rc != 0 )); then stop_ap || true; fi' EXIT
   # iwlwifi's self-managed regdomain forbids beaconing on many 5 GHz
   # channels while the station is connected there. Move the station to the
   # same network's 2.4 GHz BSS first; the AP then mirrors that channel.
@@ -368,7 +369,13 @@ start_ap() (
   ip link set "$VIF" up
 
   # Forward + NAT through the default route (any uplink, VLAN included).
-  sysctl -q -w net.ipv4.ip_forward=1
+  local forwarding
+  forwarding="$(sysctl -n net.ipv4.ip_forward)"
+  if [ "$forwarding" = 0 ]; then
+    # Record our change before applying it so another invocation can undo it.
+    touch "$FORWARDING_STATE"
+    sysctl -q -w net.ipv4.ip_forward=1
+  fi
   iptables -t nat -C POSTROUTING -s "$AP_SUBNET" ! -d "$AP_SUBNET" -j MASQUERADE 2>/dev/null \
     || iptables -t nat -A POSTROUTING -s "$AP_SUBNET" ! -d "$AP_SUBNET" -j MASQUERADE
   iptables -C FORWARD -i "$VIF" -j ACCEPT 2>/dev/null \
@@ -414,6 +421,7 @@ start_ap() (
 )
 
 stop_ap() {
+  local rc=0
   systemctl stop omarchy-hotspot 2>/dev/null || true
   systemctl stop omarchy-hotspot-dns 2>/dev/null || true
   iptables -D INPUT -i "$VIF" -j ACCEPT 2>/dev/null || true
@@ -422,8 +430,17 @@ stop_ap() {
   iptables -D FORWARD -o "$VIF" -m state --state RELATED,ESTABLISHED -j ACCEPT 2>/dev/null || true
   # Fresh AP-mode vif on next start (hostapd/wpa leaves stale state otherwise).
   iw dev "$VIF" del 2>/dev/null || true
+  if [ -f "$FORWARDING_STATE" ]; then
+    # Keep the marker if restoration fails, so later cleanup can retry.
+    if sysctl -q -w net.ipv4.ip_forward=0; then
+      rm -f "$FORWARDING_STATE" || rc=1
+    else
+      rc=1
+    fi
+  fi
   # Return the station to its normal (possibly 5 GHz) band.
   restore_station_band
+  return "$rc"
 }
 
 uplink_iface() {
